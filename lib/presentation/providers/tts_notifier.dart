@@ -299,6 +299,10 @@ class TtsAudioHandler extends BaseAudioHandler {
 
     if (_chunking) {
       final chunks = splitTtsSentences(text);
+      debugPrint(
+        '[WebVox][TTS] chunking paragraph=$_currentIndex chunks=${chunks.length} '
+        'chars=${text.length}',
+      );
       if (chunks.length > 1) {
         _chunks = chunks;
         _chunkIndex = 0;
@@ -308,6 +312,7 @@ class TtsAudioHandler extends BaseAudioHandler {
     }
     _chunks = const [];
     _chunkIndex = 0;
+    debugPrint('[WebVox][TTS] chunking off (single utterance) chars=${text.length}');
     // Engines read initials ("Robert J. Green"), dotted initialisms and links
     // literally — fix the spoken form, not the stored article text.
     await _tts.speak(TtsTextNormalizer.normalize(text));
@@ -357,6 +362,11 @@ class TtsAudioHandler extends BaseAudioHandler {
       // Re-apply language after engine switch
       await _tts.setLanguage(_language);
       await _tts.setSpeechRate(_speed);
+      // flutter_tts lists voices of the *current* engine, so the catalogue has
+      // to be re-read after the switch — otherwise the Voice picker keeps
+      // showing the previous engine's voices (e.g. Google's while HayaiTTS
+      // is selected).
+      await _syncVoicesWithDatabase();
     }
     _emit(_ttsState);
     if (_ttsState.isPlaying) {

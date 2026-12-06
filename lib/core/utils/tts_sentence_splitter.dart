@@ -27,6 +27,11 @@ class TtsChunk {
 /// Sentences shorter than this are merged into the following sentence.
 const int kMinChunkChars = 40;
 
+/// Long sentences (news prose often runs 250+ characters) are split again at
+/// clause boundaries so the first utterance stays short. This bounds the time
+/// to first audio without changing the text that is read.
+const int kMaxChunkChars = 120;
+
 const Set<String> _abbreviations = {
   'mr', 'mrs', 'ms', 'dr', 'prof', 'rev', 'sen', 'rep', 'gov', 'gen', 'lt',
   'col', 'capt', 'sgt', 'jr', 'sr', 'st', 'vs', 'etc', 'approx', 'fig', 'no',
@@ -95,8 +100,46 @@ List<TtsChunk> splitTtsSentences(String paragraph) {
     start = end;
   }
 
-  // Trailing whitespace-only remainder.
-  return chunks;
+  // Split over-long sentences at clause boundaries (comma, semicolon, dash).
+  final bounded = <TtsChunk>[];
+  for (final chunk in chunks) {
+    bounded.addAll(_splitLongChunk(text, chunk));
+  }
+  return bounded;
+}
+
+/// Splits [chunk] at the last clause boundary that keeps the piece under
+/// [kMaxChunkChars]. Offsets stay relative to [text].
+List<TtsChunk> _splitLongChunk(String text, TtsChunk chunk) {
+  if (chunk.text.length <= kMaxChunkChars) return [chunk];
+
+  final pieces = <TtsChunk>[];
+  var start = chunk.start;
+  final end = chunk.start + chunk.text.length;
+  while (end - start > kMaxChunkChars) {
+    final windowEnd = start + kMaxChunkChars;
+    var cut = -1;
+    for (var i = windowEnd; i > start + kMinChunkChars ~/ 2; i--) {
+      final c = text[i];
+      if (c == ',' || c == ';' || c == ':' || c == '—' || c == '–') {
+        cut = i + 1;
+        break;
+      }
+    }
+    if (cut <= start) break;
+    final piece = text.substring(start, cut).trim();
+    if (piece.isEmpty) break;
+    pieces.add(TtsChunk(piece, start));
+    start = cut;
+    while (start < end && _isSpace(text[start])) {
+      start++;
+    }
+  }
+  if (start < end) {
+    final rest = text.substring(start, end).trim();
+    if (rest.isNotEmpty) pieces.add(TtsChunk(rest, start));
+  }
+  return pieces.length > 1 ? pieces : [chunk];
 }
 
 bool _isSpace(String c) => c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u00a0';
