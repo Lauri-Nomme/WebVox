@@ -40,6 +40,13 @@ void main() {
       );
     });
 
+    test('expands month abbreviations', () {
+      expect(
+        TtsTextNormalizer.normalize('Signed on Jan. 5 and shipped Sept. 9.'),
+        'Signed on January 5 and shipped September 9.',
+      );
+    });
+
     test('does not touch decimals, versions or numbers', () {
       expect(
         TtsTextNormalizer.normalize('It grew 3.5 percent in v2.1.'),
