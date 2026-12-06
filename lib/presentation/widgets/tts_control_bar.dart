@@ -239,6 +239,24 @@ class TtsControlBar extends ConsumerWidget {
                                     );
                                   },
                                 );
+                              } else if (ttsState.isStarting) {
+                                // The engine is still synthesizing the first
+                                // utterance — show progress instead of a pause
+                                // button that would look like nothing happened.
+                                return Tooltip(
+                                  message: 'Preparing voice…',
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(10),
+                                    child: SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.onBar,
+                                      ),
+                                    ),
+                                  ),
+                                );
                               } else if (ttsState.isPlaying) {
                                 return IconButton(
                                   visualDensity: VisualDensity.compact,

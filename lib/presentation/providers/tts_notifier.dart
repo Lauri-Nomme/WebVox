@@ -62,8 +62,15 @@ class TtsState {
 
   bool get isPlaying => status == TtsStatus.playing;
   bool get isPaused => status == TtsStatus.paused;
+
+  /// Playback was requested but the engine has not produced audio yet. Neural
+  /// engines synthesize the first utterance before playing it, which can take
+  /// seconds; the UI shows a spinner instead of a silent "pause" button.
+  bool get isStarting => status == TtsStatus.loading;
   bool get isActive =>
-      status == TtsStatus.playing || status == TtsStatus.paused;
+      status == TtsStatus.playing ||
+      status == TtsStatus.paused ||
+      status == TtsStatus.loading;
 
   TtsState copyWith({
     TtsStatus? status,
@@ -136,9 +143,21 @@ class TtsAudioHandler extends BaseAudioHandler {
     await _tts.setSpeechRate(_speed);
     await _tts.setVolume(1.0);
     await _tts.setPitch(1.0);
-    await _syncVoicesWithDatabase();
+    // Do NOT sync the voice catalogue here. It walks every voice of the
+    // currently bound engine (474 for Google TTS) and writes them to the DB,
+    // which took ~16 s on device and blocked `initialized` — and therefore the
+    // first `play()`. The engine is applied right after this, and the
+    // catalogue is synced there for the engine that is actually used.
 
     // Word-level progress (Android 8+, iOS)
+    // The engine reports when audio actually starts. Until then the UI stays
+    // in [TtsStatus.loading] ("Preparing voice…").
+    _tts.setStartHandler(() {
+      if (_ttsState.status == TtsStatus.loading) {
+        _emit(_ttsState.copyWith(status: TtsStatus.playing));
+      }
+    });
+
     _tts.setProgressHandler((String text, int start, int end, String word) {
       // start/end are relative to the spoken text (which may be trimmed).
       // Add the paragraph offset and, when chunking, the chunk offset.
@@ -153,7 +172,13 @@ class TtsAudioHandler extends BaseAudioHandler {
     _tts.setCompletionHandler(() {
       if (_chunking && _chunkIndex + 1 < _chunks.length) {
         _chunkIndex++;
-        _emit(_ttsState.copyWith(wordStart: -1, wordEnd: -1));
+        _emit(
+          _ttsState.copyWith(
+            status: TtsStatus.loading,
+            wordStart: -1,
+            wordEnd: -1,
+          ),
+        );
         _speakChunk();
         return;
       }
@@ -162,7 +187,12 @@ class TtsAudioHandler extends BaseAudioHandler {
         _currentIndex = next;
         _startOffset = 0; // subsequent paragraphs always start at 0
         _emit(
-          _ttsState.copyWith(currentIndex: next, wordStart: -1, wordEnd: -1),
+          _ttsState.copyWith(
+            status: TtsStatus.loading,
+            currentIndex: next,
+            wordStart: -1,
+            wordEnd: -1,
+          ),
         );
         _speakCurrent();
       } else {
@@ -325,6 +355,9 @@ class TtsAudioHandler extends BaseAudioHandler {
 
   /// Enables or disables sentence-by-sentence speaking. Restarts the current
   /// paragraph when playback is running so the change is audible immediately.
+  /// Re-reads the current engine's voice catalogue into the database.
+  Future<void> refreshVoices() => _syncVoicesWithDatabase();
+
   Future<void> setChunking(bool enabled) async {
     if (_chunking == enabled) return;
     _chunking = enabled;
@@ -343,6 +376,7 @@ class TtsAudioHandler extends BaseAudioHandler {
   Future<List<Map<String, String>>> getEngines() async {
     try {
       final raw = await _tts.getEngines;
+      debugPrint('[WebVox][TTS] engines=$raw');
       if (raw == null) return [];
       final result = <Map<String, String>>[];
       for (final e in raw as List) {
@@ -469,7 +503,7 @@ class TtsAudioHandler extends BaseAudioHandler {
 
     _emit(
       _ttsState.copyWith(
-        status: TtsStatus.playing,
+        status: TtsStatus.loading,
         currentIndex: _currentIndex,
         total: paragraphs.length,
         language: _language,
@@ -549,7 +583,7 @@ class TtsAudioHandler extends BaseAudioHandler {
   @override
   Future<void> play() async {
     if (_ttsState.isPaused) {
-      _emit(_ttsState.copyWith(status: TtsStatus.playing));
+      _emit(_ttsState.copyWith(status: TtsStatus.loading));
       _startOffset = 0; // resume restarts current paragraph
       await _speakCurrent();
     }
@@ -600,7 +634,7 @@ class TtsAudioHandler extends BaseAudioHandler {
     _emit(
       _ttsState.copyWith(
         currentIndex: _currentIndex,
-        status: TtsStatus.playing,
+        status: TtsStatus.loading,
         wordStart: -1,
         wordEnd: -1,
       ),
@@ -617,7 +651,7 @@ class TtsAudioHandler extends BaseAudioHandler {
     _emit(
       _ttsState.copyWith(
         currentIndex: _currentIndex,
-        status: TtsStatus.playing,
+        status: TtsStatus.loading,
         wordStart: -1,
         wordEnd: -1,
       ),
@@ -662,7 +696,7 @@ class TtsAudioHandler extends BaseAudioHandler {
     _emit(
       _ttsState.copyWith(
         currentIndex: _currentIndex,
-        status: TtsStatus.playing,
+        status: TtsStatus.loading,
         wordStart: -1,
         wordEnd: -1,
       ),
@@ -723,17 +757,29 @@ class TtsNotifier extends StateNotifier<TtsState> {
   }
 
   Future<void> _applyStoredVoice() async {
+    debugPrint('[WebVox][TTS] applyStoredVoice: start');
     try {
       await _handler.initialized;
-      if (!mounted) return;
+      debugPrint('[WebVox][TTS] applyStoredVoice: handler ready');
+      // NOTE: no `mounted` guard here. The notifier is created before the UI
+      // subscribes, so `mounted` can still be false at this point — bailing
+      // out silently left the app on the system TTS engine (Google) even
+      // though a different engine was stored in the settings.
       final settings = await _settingsRepo.getSettings();
-      if (mounted && settings.ttsEngine.isNotEmpty) {
+      debugPrint(
+        '[WebVox][TTS] stored engine="${settings.ttsEngine}" '
+        'voice="${settings.ttsVoice}" chunking=${settings.ttsSentenceChunking}',
+      );
+      if (settings.ttsEngine.isNotEmpty) {
         await _handler.setEngine(settings.ttsEngine);
+      } else {
+        // No explicit engine: catalogue the system default's voices.
+        await _handler.refreshVoices();
       }
       if (mounted) {
         await _handler.setChunking(settings.ttsSentenceChunking);
       }
-      if (mounted && settings.ttsVoice.isNotEmpty) {
+      if (settings.ttsVoice.isNotEmpty) {
         // Look up the raw TTS locale from the DB so Samsung voices like
         // 'eng-x-lvariant-f00' are restored correctly instead of the
         // BCP-47 ttsLanguage tag (e.g. 'en-US') which TTS engines reject.
@@ -743,7 +789,8 @@ class TtsNotifier extends StateNotifier<TtsState> {
         final locale = voiceEntry?.locale ?? settings.ttsLanguage;
         await _handler.setVoice(settings.ttsVoice, locale);
       }
-    } catch (_) {
+    } catch (e, st) {
+      debugPrint('[WebVox][TTS] applyStoredVoice failed: $e\n$st');
     } finally {
       if (!_voiceReady.isCompleted) _voiceReady.complete();
     }
