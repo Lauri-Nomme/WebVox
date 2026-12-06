@@ -66,14 +66,45 @@ class HtmlParser {
     '.post',
   ];
 
+  /// Elements that provide the page structure. They are never discarded by
+  /// the ad/nav class heuristic — removing e.g. `<body>` leaves an empty
+  /// document and makes the article unreadable.
+  static const _structuralTags = {'html', 'body', 'main', 'article'};
+
   ParsedArticle parse(String htmlString, String url) {
+    final cleaned = _parseInternal(htmlString, url, removeNoise: true);
+    if (cleaned.paragraphs.isNotEmpty) return cleaned;
+
+    // The noise filter removed too much (a theme class on a wrapper element
+    // matched a noise keyword). Parse the page again without it rather than
+    // reporting that the site has no readable content.
+    final raw = _parseInternal(htmlString, url, removeNoise: false);
+    if (raw.paragraphs.isEmpty) return cleaned;
+
+    return ParsedArticle(
+      title: cleaned.title.isNotEmpty ? cleaned.title : raw.title,
+      author: cleaned.author ?? raw.author,
+      language: cleaned.language,
+      paragraphs: raw.paragraphs,
+      estimatedReadTime: raw.estimatedReadTime,
+      prevUrl: cleaned.prevUrl ?? raw.prevUrl,
+      nextUrl: cleaned.nextUrl ?? raw.nextUrl,
+      homeUrl: cleaned.homeUrl ?? raw.homeUrl,
+    );
+  }
+
+  ParsedArticle _parseInternal(
+    String htmlString,
+    String url, {
+    required bool removeNoise,
+  }) {
     final document = html_parser.parse(htmlString);
 
     // Extract navigation links BEFORE removing elements, since nav/header/footer
     // tags (which are removed) often contain chapter prev/next links.
     final navLinks = _extractNavigationLinks(document, url);
 
-    _removeUnwantedElements(document);
+    _removeUnwantedElements(document, removeNoise: removeNoise);
 
     final title = _extractTitle(document);
     final author = _extractAuthor(document);
@@ -93,16 +124,22 @@ class HtmlParser {
     );
   }
 
-  void _removeUnwantedElements(Document document) {
+  void _removeUnwantedElements(Document document, {bool removeNoise = true}) {
     for (final tag in _removeTags) {
       document.querySelectorAll(tag).forEach((el) => el.remove());
     }
-    // Remove elements with ad/nav-like classes
+    if (!removeNoise) return;
+    // Remove elements with ad/nav-like classes. Structural elements are kept
+    // even when their class list looks noisy: WordPress themes put conditional
+    // classes such as `has-tertiary-menu` on <body>, and a heuristic that
+    // removes it takes the whole article with it.
     document.querySelectorAll('[class]').forEach((el) {
+      if (_structuralTags.contains(el.localName)) return;
       final cls = el.attributes['class'] ?? '';
       if (_isNoisyClass(cls)) el.remove();
     });
     document.querySelectorAll('[id]').forEach((el) {
+      if (_structuralTags.contains(el.localName)) return;
       final id = el.attributes['id'] ?? '';
       if (_isNoisyClass(id)) el.remove();
     });
@@ -137,6 +174,14 @@ class HtmlParser {
     // substring check wrongly removes e.g. class="read_style_1" (matches "ad_"
     // inside "read_"), which would strip the entire <body> and lose content.
     for (final token in lower.split(RegExp(r'\s+'))) {
+      // Conditional/state classes used by themes (WordPress: `has-tertiary-menu`,
+      // `no-sidebar`, `with-…`) describe layout, not advertising chrome.
+      if (token.startsWith('has-') ||
+          token.startsWith('no-') ||
+          token.startsWith('with-') ||
+          token.startsWith('without-')) {
+        continue;
+      }
       for (final n in noisy) {
         if (token == n ||
             token.startsWith('$n-') ||

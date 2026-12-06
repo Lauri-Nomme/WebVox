@@ -56,4 +56,79 @@ void main() {
       ]);
     });
   });
+
+  group('HtmlParser noise filtering', () {
+    test('keeps content when <body> has a conditional theme class', () {
+      final article = HtmlParser().parse('''
+        <html>
+          <body class="wp-singular single single-post has-tertiary-menu no-sidebar">
+            <article class="post-123 post type-post">
+              <p>The Nvidia story starts with a serial number in a Shanghai loan file.</p>
+              <p>Regulators noticed the pattern months later.</p>
+            </article>
+          </body>
+        </html>
+        ''', 'https://example.com/article');
+
+      expect(article.paragraphs, [
+        'The Nvidia story starts with a serial number in a Shanghai loan file.',
+        'Regulators noticed the pattern months later.',
+      ]);
+    });
+
+    test('keeps content inside a wrapper with a conditional theme class', () {
+      final article = HtmlParser().parse('''
+        <html>
+          <body>
+            <div class="site-wrap has-tertiary-menu">
+              <main>
+                <p>The first paragraph of the story is readable.</p>
+                <p>The second paragraph of the story is readable too.</p>
+              </main>
+            </div>
+          </body>
+        </html>
+        ''', 'https://example.com/article');
+
+      expect(article.paragraphs.length, 2);
+    });
+
+    test('still strips advertising and navigation chrome', () {
+      final article = HtmlParser().parse('''
+        <html>
+          <body class="has-menu">
+            <article>
+              <p>This is the real article text and it is long enough to keep.</p>
+              <p>This is another real paragraph of the article body.</p>
+            </article>
+            <div class="ad-banner"><p>Buy this product right now, limited offer.</p></div>
+            <aside class="related-posts"><p>Another article you might also enjoy reading.</p></aside>
+          </body>
+        </html>
+        ''', 'https://example.com/article');
+
+      expect(article.paragraphs, [
+        'This is the real article text and it is long enough to keep.',
+        'This is another real paragraph of the article body.',
+      ]);
+    });
+
+    test('falls back to an unfiltered parse when noise removal eats the page', () {
+      final article = HtmlParser().parse('''
+        <html>
+          <body>
+            <div class="related">
+              <p>This paragraph lives under a misleading wrapper class.</p>
+              <p>It should still be read by the fallback parse.</p>
+            </div>
+          </body>
+        </html>
+        ''', 'https://example.com/article');
+
+      expect(article.paragraphs, [
+        'This paragraph lives under a misleading wrapper class.',
+        'It should still be read by the fallback parse.',
+      ]);
+    });
+  });
 }

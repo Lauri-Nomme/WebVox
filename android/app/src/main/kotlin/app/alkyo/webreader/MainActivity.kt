@@ -1379,11 +1379,25 @@ class MainActivity : AudioServiceActivity() {
                     request: WebResourceRequest?,
                 ): Boolean {
                     val reqUrl = request?.url?.toString() ?: ""
-                    // Never block navigation: Cloudflare solves by navigating
-                    // (redirects / challenge endpoints). Blocking those would
-                    // leave the WebView stuck on the same chapter forever.
-                    Log.d(TAG, "shouldOverrideUrlLoading url=$reqUrl")
-                    return false
+                    // Never block web navigation: Cloudflare solves by
+                    // navigating (redirects / challenge endpoints). Blocking
+                    // those would leave the WebView stuck on the same chapter
+                    // forever.
+                    //
+                    // App schemes are different: intent://, market://, mailto:
+                    // … hand the URL to another app, the WebView ends up on an
+                    // empty document and the extractor never sees readable text
+                    // (the fetch then sits until its timeout). Keep the page.
+                    val scheme = request?.url?.scheme?.lowercase()
+                    val isWeb = scheme == null ||
+                        scheme == "http" ||
+                        scheme == "https" ||
+                        scheme == "about" ||
+                        scheme == "data" ||
+                        scheme == "blob" ||
+                        scheme == "javascript"
+                    Log.d(TAG, "shouldOverrideUrlLoading url=$reqUrl scheme=$scheme block=${!isWeb}")
+                    return !isWeb
                 }
             }
 
