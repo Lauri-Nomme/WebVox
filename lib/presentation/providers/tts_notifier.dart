@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:webvox/core/services/audio_route_service.dart';
 import 'package:webvox/core/services/voice_sync_service.dart';
+import 'package:webvox/core/utils/tts_text_normalizer.dart';
 import 'package:webvox/data/database/voice_dao.dart';
 import 'package:webvox/domain/repositories/settings_repository.dart';
 
@@ -277,7 +278,9 @@ class TtsAudioHandler extends BaseAudioHandler {
     } else {
       _startOffset = 0;
     }
-    await _tts.speak(text);
+    // Engines read initials ("Robert J. Green"), dotted initialisms and links
+    // literally — fix the spoken form, not the stored article text.
+    await _tts.speak(TtsTextNormalizer.normalize(text));
   }
 
   // ── Public API ─────────────────────────────────────────────────────────────
