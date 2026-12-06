@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:webvox/core/services/audio_route_service.dart';
 import 'package:webvox/core/services/voice_sync_service.dart';
+import 'package:webvox/core/utils/tts_sentence_splitter.dart';
 import 'package:webvox/core/utils/tts_text_normalizer.dart';
 import 'package:webvox/data/database/voice_dao.dart';
 import 'package:webvox/domain/repositories/settings_repository.dart';
@@ -99,6 +100,13 @@ class TtsAudioHandler extends BaseAudioHandler {
   /// started. Used to convert TTS progress offsets back to absolute positions.
   int _startOffset = 0;
 
+  /// Sentence-by-sentence speaking (see [setChunking]). Off by default; when
+  /// enabled the current paragraph is split into sentence chunks so audio
+  /// starts after the first sentence instead of after the whole paragraph.
+  bool _chunking = false;
+  List<TtsChunk> _chunks = const [];
+  int _chunkIndex = 0;
+
   double _speed = 0.5;
   String _language = 'en-US';
   String _voiceName = '';
@@ -133,16 +141,22 @@ class TtsAudioHandler extends BaseAudioHandler {
     // Word-level progress (Android 8+, iOS)
     _tts.setProgressHandler((String text, int start, int end, String word) {
       // start/end are relative to the spoken text (which may be trimmed).
-      // Add _startOffset to convert to absolute position in the paragraph.
+      // Add the paragraph offset and, when chunking, the chunk offset.
       _emit(
         _ttsState.copyWith(
-          wordStart: _startOffset + start,
-          wordEnd: _startOffset + end,
+          wordStart: _startOffset + _chunkOffset + start,
+          wordEnd: _startOffset + _chunkOffset + end,
         ),
       );
     });
 
     _tts.setCompletionHandler(() {
+      if (_chunking && _chunkIndex + 1 < _chunks.length) {
+        _chunkIndex++;
+        _emit(_ttsState.copyWith(wordStart: -1, wordEnd: -1));
+        _speakChunk();
+        return;
+      }
       final next = _currentIndex + 1;
       if (next < _paragraphs.length) {
         _currentIndex = next;
@@ -270,6 +284,10 @@ class TtsAudioHandler extends BaseAudioHandler {
     );
   }
 
+  /// Char offset of the chunk currently being spoken inside the paragraph.
+  int get _chunkOffset =>
+      _chunking && _chunkIndex < _chunks.length ? _chunks[_chunkIndex].start : 0;
+
   Future<void> _speakCurrent() async {
     if (_currentIndex >= _paragraphs.length) return;
     var text = _paragraphs[_currentIndex].replaceFirst(RegExp(r'^##\s*'), '');
@@ -278,9 +296,40 @@ class TtsAudioHandler extends BaseAudioHandler {
     } else {
       _startOffset = 0;
     }
+
+    if (_chunking) {
+      final chunks = splitTtsSentences(text);
+      if (chunks.length > 1) {
+        _chunks = chunks;
+        _chunkIndex = 0;
+        await _speakChunk();
+        return;
+      }
+    }
+    _chunks = const [];
+    _chunkIndex = 0;
     // Engines read initials ("Robert J. Green"), dotted initialisms and links
     // literally — fix the spoken form, not the stored article text.
     await _tts.speak(TtsTextNormalizer.normalize(text));
+  }
+
+  Future<void> _speakChunk() async {
+    if (_chunkIndex >= _chunks.length) return;
+    await _tts.speak(TtsTextNormalizer.normalize(_chunks[_chunkIndex].text));
+  }
+
+  /// Enables or disables sentence-by-sentence speaking. Restarts the current
+  /// paragraph when playback is running so the change is audible immediately.
+  Future<void> setChunking(bool enabled) async {
+    if (_chunking == enabled) return;
+    _chunking = enabled;
+    _chunks = const [];
+    _chunkIndex = 0;
+    if (_ttsState.isPlaying) {
+      await _tts.stop();
+      _startOffset = 0;
+      await _speakCurrent();
+    }
   }
 
   // ── Public API ─────────────────────────────────────────────────────────────
@@ -463,6 +512,8 @@ class TtsAudioHandler extends BaseAudioHandler {
   @override
   Future<void> setSpeed(double speed) async {
     _speed = speed;
+    _chunks = const [];
+    _chunkIndex = 0;
     await _tts.setSpeechRate(speed);
     _emit(_ttsState.copyWith(speed: speed));
     if (_ttsState.isPlaying) {
@@ -497,6 +548,8 @@ class TtsAudioHandler extends BaseAudioHandler {
   @override
   Future<void> pause() async {
     if (_ttsState.isPlaying) {
+      _chunks = const [];
+      _chunkIndex = 0;
       // Stop the engine so that resume (play) restarts from the beginning of
       // the current paragraph — keeping audio and word-highlight in sync.
       await _tts.stop();
@@ -514,6 +567,8 @@ class TtsAudioHandler extends BaseAudioHandler {
   @override
   Future<void> stop() async {
     await _tts.stop();
+    _chunks = const [];
+    _chunkIndex = 0;
     _currentIndex = 0;
     _startOffset = 0;
     _emit(
@@ -665,6 +720,9 @@ class TtsNotifier extends StateNotifier<TtsState> {
       if (mounted && settings.ttsEngine.isNotEmpty) {
         await _handler.setEngine(settings.ttsEngine);
       }
+      if (mounted) {
+        await _handler.setChunking(settings.ttsSentenceChunking);
+      }
       if (mounted && settings.ttsVoice.isNotEmpty) {
         // Look up the raw TTS locale from the DB so Samsung voices like
         // 'eng-x-lvariant-f00' are restored correctly instead of the
@@ -717,6 +775,7 @@ class TtsNotifier extends StateNotifier<TtsState> {
   Future<void> rewind() => _handler.rewind();
   Future<void> fastForward() => _handler.fastForward();
   Future<void> setSpeed(double speed) => _handler.setSpeed(speed);
+  Future<void> setChunking(bool enabled) => _handler.setChunking(enabled);
   Future<void> setLanguage(String language) => _handler.setLanguage(language);
   Future<void> setVoice(String voiceName, String locale) =>
       _handler.setVoice(voiceName, locale);

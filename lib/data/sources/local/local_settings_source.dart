@@ -47,6 +47,8 @@ class LocalSettingsSource {
       ttsEngine:
           prefs.getString(AppConstants.prefTtsEngine) ??
           AppConstants.defaultTtsEngine,
+      ttsSentenceChunking:
+          prefs.getBool(AppConstants.prefTtsSentenceChunking) ?? false,
       paragraphHighlightColor:
           prefs.getInt(AppConstants.prefParagraphHighlightColor) ??
           AppConstants.defaultParagraphHighlightColor,
@@ -107,6 +109,10 @@ class LocalSettingsSource {
     );
     await prefs.setString(AppConstants.prefTtsVoice, settings.ttsVoice);
     await prefs.setString(AppConstants.prefTtsEngine, settings.ttsEngine);
+    await prefs.setBool(
+      AppConstants.prefTtsSentenceChunking,
+      settings.ttsSentenceChunking,
+    );
     await prefs.setInt(
       AppConstants.prefParagraphHighlightColor,
       settings.paragraphHighlightColor,

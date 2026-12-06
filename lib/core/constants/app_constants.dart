@@ -11,6 +11,7 @@ class AppConstants {
   static const String prefAutoRead = 'auto_read';
   static const String prefTtsVoice = 'tts_voice';
   static const String prefTtsEngine = 'tts_engine';
+  static const String prefTtsSentenceChunking = 'tts_sentence_chunking';
   static const String prefThemeMode = 'theme_mode';
 
   // Highlight style prefs

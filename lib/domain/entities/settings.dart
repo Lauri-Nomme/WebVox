@@ -36,6 +36,12 @@ class Settings {
   /// E.g. 'com.google.android.tts' for Google TTS.
   final String ttsEngine;
 
+  /// Speak paragraph by paragraph (false) or sentence by sentence (true).
+  /// Sentence chunks start playing sooner with engines that synthesize the
+  /// whole utterance before playback (sherpa-onnx based ones, for example).
+  /// Off by default: it changes the pacing between sentences.
+  final bool ttsSentenceChunking;
+
   // ── Paragraph highlight style ─────────────────────────────────────────────
   /// ARGB int for paragraph text color when highlighted. Default: 0xFF2196F3 (blue).
   final int paragraphHighlightColor;
@@ -76,6 +82,7 @@ class Settings {
     this.sleepTimerMinutes = 0,
     this.ttsVoice = '',
     this.ttsEngine = '',
+    this.ttsSentenceChunking = false,
     this.paragraphHighlightColor = 0xFF2196F3,
     this.paragraphHighlightBackground,
     this.paragraphHighlightDecoration = HighlightDecoration.none,
@@ -99,6 +106,7 @@ class Settings {
     int? sleepTimerMinutes,
     String? ttsVoice,
     String? ttsEngine,
+    bool? ttsSentenceChunking,
     int? paragraphHighlightColor,
     Object? paragraphHighlightBackground = _sentinel,
     HighlightDecoration? paragraphHighlightDecoration,
@@ -120,6 +128,7 @@ class Settings {
     sleepTimerMinutes: sleepTimerMinutes ?? this.sleepTimerMinutes,
     ttsVoice: ttsVoice ?? this.ttsVoice,
     ttsEngine: ttsEngine ?? this.ttsEngine,
+    ttsSentenceChunking: ttsSentenceChunking ?? this.ttsSentenceChunking,
     paragraphHighlightColor:
         paragraphHighlightColor ?? this.paragraphHighlightColor,
     paragraphHighlightBackground:

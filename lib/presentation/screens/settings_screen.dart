@@ -154,6 +154,26 @@ class _SettingsForm extends ConsumerWidget {
             ),
           ),
           Divider(height: 1, color: Colors.white.withAlpha(15)),
+          SwitchListTile(
+            title: const Text('Sentence-by-sentence'),
+            subtitle: const Text(
+              'Start speaking after the first sentence instead of waiting for '
+              'the whole paragraph to be generated. Useful with engines that '
+              'synthesize the entire utterance before playing it (sherpa-onnx '
+              'voices such as Kokoro).',
+            ),
+            secondary: Icon(
+              settings.ttsSentenceChunking
+                  ? Icons.short_text_rounded
+                  : Icons.notes_rounded,
+            ),
+            value: settings.ttsSentenceChunking,
+            onChanged: (val) {
+              notifier.update(settings.copyWith(ttsSentenceChunking: val));
+              ref.read(ttsProvider.notifier).setChunking(val);
+            },
+          ),
+          Divider(height: 1, color: Colors.white.withAlpha(15)),
           _VoiceTestTile(),
           Divider(height: 1, color: Colors.white.withAlpha(15)),
           ListTile(
