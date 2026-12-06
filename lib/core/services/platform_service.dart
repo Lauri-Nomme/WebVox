@@ -7,6 +7,19 @@ class PlatformService {
 
   static bool get _isAndroid => defaultTargetPlatform == TargetPlatform.android;
 
+  /// Whether the device is currently writing to the music stream. Used as the
+  /// ground truth for "the TTS engine is actually producing audio": engines
+  /// report their start callback before synthesis finishes, so the first
+  /// sample is only observable through the audio system.
+  static Future<bool> isMusicActive() async {
+    if (!_isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('isMusicActive') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Enables or disables `FLAG_KEEP_SCREEN_ON` on the main window.
   ///
   /// This carries the user's manual "Keep screen on" setting only: the native

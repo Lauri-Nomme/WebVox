@@ -143,6 +143,8 @@ class TtsAudioHandler extends BaseAudioHandler {
   DateTime? _speakSentAt;
   Timer? _startFallbackTimer;
 
+
+
   double _speed = 0.5;
   String _language = 'en-US';
   String _voiceName = '';
@@ -184,15 +186,23 @@ class TtsAudioHandler extends BaseAudioHandler {
     // (word) callback; see setProgressHandler. This handler only acts as a
     // short safety net for engines that report a start but no word ranges.
     _tts.setStartHandler(() {
+      final sentAt = _speakSentAt;
+      final ms = sentAt == null ? -1 : DateTime.now().difference(sentAt).inMilliseconds;
+      debugPrint('[WebVox][TTS] engine onStart after ${ms}ms '
+          '(paragraph=$_currentIndex chunk=$_chunkIndex/${_chunks.length})');
       _startFallbackTimer?.cancel();
-      _startFallbackTimer = Timer(
-        const Duration(milliseconds: 700),
-        () {
-          if (_ttsState.status == TtsStatus.loading) {
-            _emit(_ttsState.copyWith(status: TtsStatus.playing));
-          }
-        },
-      );
+      // With HayaiTTS >= this build onStart fires when the first synthesised
+      // chunk is handed to the framework, i.e. when audio really starts.
+      if (_ttsState.status == TtsStatus.loading) {
+        _speakSentAt = null;
+        _emit(
+          _ttsState.copyWith(
+            status: TtsStatus.playing,
+            startingSince: null,
+            lastStartLatencyMs: ms >= 0 ? ms : _keep,
+          ),
+        );
+      }
     });
 
     _tts.setProgressHandler((String text, int start, int end, String word) {
@@ -224,11 +234,14 @@ class TtsAudioHandler extends BaseAudioHandler {
     });
 
     _tts.setCompletionHandler(() {
+      debugPrint('[WebVox][TTS] utterance done '
+          '(paragraph=$_currentIndex chunk=$_chunkIndex/${_chunks.length})');
       if (_chunking && _chunkIndex + 1 < _chunks.length) {
         _chunkIndex++;
         _emit(
           _ttsState.copyWith(
             status: TtsStatus.loading,
+            startingSince: DateTime.now(),
             wordStart: -1,
             wordEnd: -1,
           ),
@@ -243,6 +256,7 @@ class TtsAudioHandler extends BaseAudioHandler {
         _emit(
           _ttsState.copyWith(
             status: TtsStatus.loading,
+            startingSince: DateTime.now(),
             currentIndex: next,
             wordStart: -1,
             wordEnd: -1,
@@ -415,6 +429,8 @@ class TtsAudioHandler extends BaseAudioHandler {
     _emit(_ttsState.copyWith(startingSince: _speakSentAt));
     await _tts.speak(text);
   }
+
+
 
   /// Enables or disables sentence-by-sentence speaking. Restarts the current
   /// paragraph when playback is running so the change is audible immediately.

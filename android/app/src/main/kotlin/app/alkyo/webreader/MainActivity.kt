@@ -519,6 +519,15 @@ class MainActivity : AudioServiceActivity() {
                     "requestBluetoothPermission" -> {
                         result.success(ensureBluetoothPermission())
                     }
+                    "isMusicActive" -> {
+                        // True while any app is writing to the music stream.
+                        // The TTS engine plays through that stream, so this is
+                        // the only reliable "audio is actually audible" signal
+                        // available to the app (engines report onStart long
+                        // before they have produced a single sample).
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        result.success(am.isMusicActive)
+                    }
                     "openTtsSettings" -> {
                         try {
                             val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
