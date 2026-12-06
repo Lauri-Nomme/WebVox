@@ -153,6 +153,7 @@ class _SettingsForm extends ConsumerWidget {
               style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ),
+          _TtsLatencyTile(),
           Divider(height: 1, color: Colors.white.withAlpha(15)),
           SwitchListTile(
             title: const Text('Sentence-by-sentence'),
@@ -525,6 +526,8 @@ class _TtsEngineSelector extends ConsumerWidget {
             // Clear voice when engine changes
             notifier.update(settings.copyWith(ttsEngine: val, ttsVoice: ''));
             ref.read(ttsProvider.notifier).setEngine(val);
+            // The cached voice list belongs to the previous engine.
+            ref.invalidate(voicesProvider);
           },
         );
       },
@@ -604,7 +607,18 @@ class _VoiceSelector extends ConsumerWidget {
         return DropdownButtonFormField<String>(
           initialValue:
               voices.any((v) => v['name'] == currentVoice) ? currentVoice : '',
-          decoration: const InputDecoration(labelText: 'Voice'),
+          decoration: InputDecoration(
+            labelText: 'Voice',
+            helperText: 'Voices of the selected engine',
+            suffixIcon: IconButton(
+              tooltip: 'Reload voices from the engine',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: () async {
+                await ref.read(ttsProvider.notifier).refreshVoices();
+                ref.invalidate(voicesProvider);
+              },
+            ),
+          ),
           items: [
             const DropdownMenuItem(value: '', child: Text('Default (system)')),
             ...voices.map(
@@ -965,6 +979,39 @@ class _ColorPickerDialog extends StatelessWidget {
           child: const Text('Cancel'),
         ),
       ],
+    );
+  }
+}
+
+
+/// Shows how long the engine needed to produce the first word of the last
+/// utterance. This is the lower-layer (synthesis) latency: the app hands the
+/// text to the engine and waits for the first progress callback.
+class _TtsLatencyTile extends ConsumerWidget {
+  const _TtsLatencyTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tts = ref.watch(ttsProvider);
+    final latency = tts.lastStartLatencyMs;
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+
+    return ListTile(
+      leading: const Icon(Icons.speed_rounded),
+      title: const Text('Engine start latency'),
+      subtitle: Text(
+        latency == null
+            ? 'Read something to measure the engine'
+            : '${(latency / 1000).toStringAsFixed(2)} s from text to first word',
+        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+      ),
+      trailing: latency == null
+          ? null
+          : Text(
+              '${(latency / 1000).toStringAsFixed(2)} s',
+              style: tt.titleSmall?.copyWith(color: cs.primary),
+            ),
     );
   }
 }

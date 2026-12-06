@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -240,22 +241,12 @@ class TtsControlBar extends ConsumerWidget {
                                   },
                                 );
                               } else if (ttsState.isStarting) {
-                                // The engine is still synthesizing the first
-                                // utterance — show progress instead of a pause
-                                // button that would look like nothing happened.
-                                return Tooltip(
-                                  message: 'Preparing voice…',
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: AppColors.onBar,
-                                      ),
-                                    ),
-                                  ),
+                                // The engine is still synthesizing (first
+                                // utterance or the next sentence chunk). Show a
+                                // spinner plus the elapsed time so the wait is
+                                // visible instead of looking like a hang.
+                                return _PreparingIndicator(
+                                  startedAt: ttsState.startingSince,
                                 );
                               } else if (ttsState.isPlaying) {
                                 return IconButton(
@@ -1110,6 +1101,71 @@ class _SheetOption extends StatelessWidget {
             indent: 16,
             endIndent: 16,
             color: AppColors.primaryColor.withValues(alpha: 0.3),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Spinner + elapsed seconds shown while the TTS engine is synthesizing the
+/// next utterance. It ticks locally so the wait is visible even though the
+/// provider emits no state changes during synthesis.
+class _PreparingIndicator extends StatefulWidget {
+  const _PreparingIndicator({this.startedAt});
+
+  final DateTime? startedAt;
+
+  @override
+  State<_PreparingIndicator> createState() => _PreparingIndicatorState();
+}
+
+class _PreparingIndicatorState extends State<_PreparingIndicator> {
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final startedAt = widget.startedAt;
+    final elapsedMs =
+        startedAt == null ? 0 : DateTime.now().difference(startedAt).inMilliseconds;
+    final label = (elapsedMs / 1000).toStringAsFixed(1);
+
+    return Tooltip(
+      message: 'Preparing voice… ${label}s',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: AppColors.onBar,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            '${label}s',
+            style: const TextStyle(
+              color: AppColors.onBar,
+              fontSize: 12,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ),

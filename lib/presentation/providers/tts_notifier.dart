@@ -18,6 +18,8 @@ enum TtsStatus { idle, loading, playing, paused, stopped, error }
 
 // ─── State ────────────────────────────────────────────────────────────────────
 
+const Object _keep = Object();
+
 class TtsState {
   final TtsStatus status;
   final int currentIndex;
@@ -37,6 +39,14 @@ class TtsState {
   /// Currently active voice name. Empty string = system default.
   final String voiceName;
 
+  /// When the current utterance was handed to the engine. Non-null while the
+  /// engine is still synthesizing and no audio has been produced yet.
+  final DateTime? startingSince;
+
+  /// How long the engine took to produce the first word of the last utterance.
+  /// This is the lower-layer (synthesis) latency, not the app's own delay.
+  final int? lastStartLatencyMs;
+
   const TtsState({
     required this.status,
     required this.currentIndex,
@@ -47,6 +57,8 @@ class TtsState {
     this.wordStart = -1,
     this.wordEnd = -1,
     this.voiceName = '',
+    this.startingSince,
+    this.lastStartLatencyMs,
   });
 
   const TtsState.initial()
@@ -58,7 +70,9 @@ class TtsState {
       errorMessage = null,
       wordStart = -1,
       wordEnd = -1,
-      voiceName = '';
+      voiceName = '',
+      startingSince = null,
+      lastStartLatencyMs = null;
 
   bool get isPlaying => status == TtsStatus.playing;
   bool get isPaused => status == TtsStatus.paused;
@@ -82,6 +96,8 @@ class TtsState {
     int? wordStart,
     int? wordEnd,
     String? voiceName,
+    Object? startingSince = _keep,
+    Object? lastStartLatencyMs = _keep,
   }) => TtsState(
     status: status ?? this.status,
     currentIndex: currentIndex ?? this.currentIndex,
@@ -92,6 +108,14 @@ class TtsState {
     wordStart: wordStart ?? this.wordStart,
     wordEnd: wordEnd ?? this.wordEnd,
     voiceName: voiceName ?? this.voiceName,
+    startingSince:
+        identical(startingSince, _keep)
+            ? this.startingSince
+            : startingSince as DateTime?,
+    lastStartLatencyMs:
+        identical(lastStartLatencyMs, _keep)
+            ? this.lastStartLatencyMs
+            : lastStartLatencyMs as int?,
   );
 }
 
@@ -113,6 +137,11 @@ class TtsAudioHandler extends BaseAudioHandler {
   bool _chunking = false;
   List<TtsChunk> _chunks = const [];
   int _chunkIndex = 0;
+
+  /// When the current utterance was sent to the engine, and the safety timer
+  /// that flips the UI to "playing" for engines that never report a start.
+  DateTime? _speakSentAt;
+  Timer? _startFallbackTimer;
 
   double _speed = 0.5;
   String _language = 'en-US';
@@ -150,21 +179,46 @@ class TtsAudioHandler extends BaseAudioHandler {
     // catalogue is synced there for the engine that is actually used.
 
     // Word-level progress (Android 8+, iOS)
-    // The engine reports when audio actually starts. Until then the UI stays
-    // in [TtsStatus.loading] ("Preparing voice…").
+    // `onStart` fires when the engine begins, which on buffering engines is
+    // still before any audio is audible. The real moment is the first progress
+    // (word) callback; see setProgressHandler. This handler only acts as a
+    // short safety net for engines that report a start but no word ranges.
     _tts.setStartHandler(() {
-      if (_ttsState.status == TtsStatus.loading) {
-        _emit(_ttsState.copyWith(status: TtsStatus.playing));
-      }
+      _startFallbackTimer?.cancel();
+      _startFallbackTimer = Timer(
+        const Duration(milliseconds: 700),
+        () {
+          if (_ttsState.status == TtsStatus.loading) {
+            _emit(_ttsState.copyWith(status: TtsStatus.playing));
+          }
+        },
+      );
     });
 
     _tts.setProgressHandler((String text, int start, int end, String word) {
       // start/end are relative to the spoken text (which may be trimmed).
       // Add the paragraph offset and, when chunking, the chunk offset.
+      int? latencyMs;
+      final sentAt = _speakSentAt;
+      if (sentAt != null) {
+        latencyMs = DateTime.now().difference(sentAt).inMilliseconds;
+        _speakSentAt = null;
+        _startFallbackTimer?.cancel();
+        debugPrint(
+          '[WebVox][TTS] audio started after ${latencyMs}ms '
+          '(paragraph=$_currentIndex chunk=$_chunkIndex/${_chunks.length})',
+        );
+      }
       _emit(
         _ttsState.copyWith(
+          status:
+              latencyMs != null && _ttsState.status == TtsStatus.loading
+                  ? TtsStatus.playing
+                  : null,
           wordStart: _startOffset + _chunkOffset + start,
           wordEnd: _startOffset + _chunkOffset + end,
+          startingSince: latencyMs != null ? null : _keep,
+          lastStartLatencyMs: latencyMs ?? _keep,
         ),
       );
     });
@@ -345,12 +399,21 @@ class TtsAudioHandler extends BaseAudioHandler {
     debugPrint('[WebVox][TTS] chunking off (single utterance) chars=${text.length}');
     // Engines read initials ("Robert J. Green"), dotted initialisms and links
     // literally — fix the spoken form, not the stored article text.
-    await _tts.speak(TtsTextNormalizer.normalize(text));
+    await _speakWithTiming(TtsTextNormalizer.normalize(text));
   }
 
   Future<void> _speakChunk() async {
     if (_chunkIndex >= _chunks.length) return;
-    await _tts.speak(TtsTextNormalizer.normalize(_chunks[_chunkIndex].text));
+    await _speakWithTiming(TtsTextNormalizer.normalize(_chunks[_chunkIndex].text));
+  }
+
+  /// Sends [text] to the engine and starts the latency clock used to drive the
+  /// "Preparing voice…" indicator until the first word is reported.
+  Future<void> _speakWithTiming(String text) async {
+    _speakSentAt = DateTime.now();
+    _startFallbackTimer?.cancel();
+    _emit(_ttsState.copyWith(startingSince: _speakSentAt));
+    await _tts.speak(text);
   }
 
   /// Enables or disables sentence-by-sentence speaking. Restarts the current
@@ -833,6 +896,7 @@ class TtsNotifier extends StateNotifier<TtsState> {
   Future<void> fastForward() => _handler.fastForward();
   Future<void> setSpeed(double speed) => _handler.setSpeed(speed);
   Future<void> setChunking(bool enabled) => _handler.setChunking(enabled);
+  Future<void> refreshVoices() => _handler.refreshVoices();
   Future<void> setLanguage(String language) => _handler.setLanguage(language);
   Future<void> setVoice(String voiceName, String locale) =>
       _handler.setVoice(voiceName, locale);
